@@ -35,9 +35,27 @@ Changing layout or File Name creates separate outputs; update game references wh
 
 ## Several characters in one scene
 
-Pick the character at the top of the panel, then export each one as usual. A rig that Blender renamed, such as **Armature.001**, exports under its own name, and so do its meshes and props. The panel shows **Exports as** before you export. Blender names never change, so don't rename objects by hand.
+Blender can't give two objects the same name, so extra characters become **Armature.001**, **Armature.002** and so on. Unity finds bones, faces and props by name, and needs each rig to be called **Armature**. The exporter (0.4.3 or later) corrects this in the FBX automatically. **Don't rename anything by hand**; names in your blend never change.
 
-Library overrides use the name in their model file. Names that really are numbered, and numbered mesh or prop names you already exported, are kept.
+1. Pick the character in the menu at the top of the panel, such as **Hero (Armature.001)**.
+2. Check the line below it: **Exports as: Armature**.
+3. Export as usual, then repeat for the next character. Each one remembers its own folder, clips and settings.
+
+Meshes and props follow the same rules, so **Body.001** becomes **Body**.
+
+| Object | Name in the FBX |
+| --- | --- |
+| Library override or linked object | Its name in the model file |
+| Appended or copied object, such as **Armature.001** | **Armature**, if an object outside this character's export is called **Armature** |
+| Rig really named **Armature.001** in its model | Kept, because the Unity model uses that name |
+| Numbered mesh or prop you already exported | Kept, so existing Unity references still work |
+| Two objects in one export that would share a name | Kept |
+
+If the panel says **Kept**, it gives the reason. When no other **Armature** is in the file and Unity expects that name, rename the rig in Blender.
+
+Appending a model whose rig is really named **Armature.001** looks the same as a Blender rename. Link or override that model instead, so the exporter can read its real name.
+
+**Already exported a rig as Armature.001?** If **Exports as** now shows **Armature**, re-exporting changes the paths in that FBX. Events and clip references stay; check custom masks and props in Unity afterwards.
 
 ## Changing a separate clip's name
 
