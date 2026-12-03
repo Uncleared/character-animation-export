@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.3 — Several characters in one scene
+
+- Characters that Blender renamed (Armature.001, Body.001) export under their own names, so Unity paths match. Blender object names are never changed.
+- Library overrides and linked objects use the name in their source model. Other objects lose a numbered suffix only when the unsuffixed name belongs to an object outside that character's export.
+- Names that really are numbered, ambiguous names, and mesh or prop names already published under a numbered name are kept. A numbered local rig that could not be corrected is reported after export.
+- Scenes with several rigs get a character menu, such as Hero (Armature.001), and new Combined files are named after the character.
+- The panel shows the name a numbered rig will export under, or why it is kept, before export.
+- Blender add-on only: the Unity importer, event editor and unaffected FBXs are unchanged.
+
 ## 0.4.2 — Safer clip renames
 
 - Separate clips can return to an earlier name automatically, keeping that FBX, its Unity identity and its events.

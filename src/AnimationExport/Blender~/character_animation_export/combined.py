@@ -7,6 +7,7 @@ import bpy
 from bpy_extras.io_utils import axis_conversion
 import io_scene_fbx
 from io_scene_fbx import export_fbx_bin as native, parse_fbx
+from . import names
 
 
 def take_name(clip_id):
@@ -49,7 +50,7 @@ def stack_names(path):
             for item in objects.elems if item.id == b'AnimationStack']
 
 
-def export_steps(context, settings, path, records, included, prepare, cancel=None):
+def export_steps(context, settings, path, records, included, prepare, cancel=None, object_names=None):
     check_compatibility()
     if any(obj.mode == 'EDIT' for obj in included):
         raise ValueError('Exit Edit Mode before exporting animations.')
@@ -136,9 +137,11 @@ def export_steps(context, settings, path, records, included, prepare, cancel=Non
 
         try:
             native.fbx_animations = cached_animations
-            result = native.save_single(operator, scene, context.evaluated_depsgraph_get(), str(path), **options)
+            with names.applied(object_names):
+                result = native.save_single(operator, scene, context.evaluated_depsgraph_get(), str(path), **options)
         finally:
             native.fbx_animations = original_animations
+        names.verify(path, object_names)
         expected = [take_name(record.clip_id) for record in records]
         actual = stack_names(path)
         if result != {'FINISHED'} or len(actual) != len(expected) or set(actual) != set(expected):

@@ -1,3 +1,13 @@
+# Verification for 0.4.3
+
+Tested on Windows with Blender 5.0.1, Blender 5.2.1 LTS and Unity 6000.1.7f1. Claude Fable reviewed the design before implementation.
+
+- TestObjectNames passed 68 checks on each Blender version: Separate, Lightweight and Combined names, animation samples identical to an unnamed export, no disconnected curves, unchanged Blender names, cancellation, errors, re-export, library overrides, linked objects, authored suffixes, ambiguous names, the preview line and the character menu's operator.
+- Artist iteration, Combined, Fractional, Separate, Lightweight and legacy Blender suites passed on both versions. TestLightweightSafety was not rerun; lightweight code is unchanged.
+- A disposable Unity project imported the named FBXs with the expected binding paths, and DirectSmoke passed 49 checks. These ran before the panel additions, which do not change FBX writing.
+- One production character was exported from a numbered override rig with all 1,131 animation curves identical. The panel was viewed in the Blender 5.2 interface on three production scenes.
+- Not tested: clicking the menu by hand, artist use, replacing existing in-game exports with renamed paths, or in-game playback.
+
 # Verification for 0.4.2
 
 Tested on Windows with Blender 5.0.1, Blender 5.2.1 LTS and Unity 6000.1.7f1. GPT-6.2 Astra (high) reviewed the design against the source before implementation.

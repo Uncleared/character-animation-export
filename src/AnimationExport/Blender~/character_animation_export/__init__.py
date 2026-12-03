@@ -1,4 +1,4 @@
-bl_info = {"name": "Character Animation Export", "author": "PMIX", "version": (0, 4, 2),
+bl_info = {"name": "Character Animation Export", "author": "PMIX", "version": (0, 4, 3),
            "blender": (5, 0, 0), "location": "View3D > Sidebar > Animation Export",
            "description": "Export checked character clips with synchronized prop animation", "category": "Import-Export"}
 
@@ -8,8 +8,10 @@ from pathlib import Path
 import json
 import math
 import tempfile
+import textwrap
+import time
 from types import SimpleNamespace
-from . import core, combined, lightweight
+from . import core, combined, lightweight, names
 
 _busy = False
 _signatures = {}
@@ -17,13 +19,24 @@ _relink_choices = []
 _track_choices = {}
 _active_export = None
 _geometry_cache = {}
+_name_preview_cache = {}
 _publication_cache = {}
+
+
+def _scene_rigs(scene):
+    return sorted((obj for obj in scene.objects if obj.type == 'ARMATURE'),
+                  key=lambda rig: names.display_name(rig).casefold())
 
 
 def _suggested_name(settings):
     stem = Path(bpy.data.filepath).stem if bpy.data.filepath else settings.rig.name
-    if len([obj for obj in bpy.context.scene.objects if obj.type == 'ARMATURE']) > 1:
-        stem += '_' + settings.rig.name
+    rigs = _scene_rigs(bpy.context.scene)
+    if len(rigs) > 1:
+        label = names.character_label(settings.rig)
+        if not label or any(rig != settings.rig and names.character_label(rig) == label for rig in rigs):
+            label = '_'.join(part for part in (label, settings.rig.name) if part)
+        if not stem.casefold().startswith(label.casefold()):
+            stem += '_' + label
     return bpy.path.clean_name(stem) + '_Animations'
 
 
@@ -252,12 +265,12 @@ def _objects(scene, settings):
     return sorted((o for o in selected if o.type in {'ARMATURE', 'MESH', 'EMPTY'}), key=lambda o: o.name)
 
 
-def _path(obj):
-    return '/'.join([*_parents(obj), obj.name])
+def _path(obj, mapping):
+    return '/'.join([*_parents(obj, mapping), names.exported(obj, mapping)])
 
 
-def _parents(obj):
-    return [*_parents(obj.parent), obj.parent.name] if obj.parent else []
+def _parents(obj, mapping):
+    return [*_parents(obj.parent, mapping), names.exported(obj.parent, mapping)] if obj.parent else []
 
 
 def _take_name(path):
@@ -449,6 +462,9 @@ def export_package_steps(context, settings, cancel=None, direct=False, confirm_r
     manifest = dict(schemaVersion=core.DIRECT_SCHEMA if direct else 1, profileId=settings.profile_id, characterName=rig.name,
                     publicationId=core.new_id(), generation=int(previous.get('generation', 0)) + 1,
                     blenderVersion=bpy.app.version_string, fps=fps, clips=[], warnings=[])
+    object_names, name_warnings = names.plan(included, rig, bpy.data.objects, previous)
+    manifest['objectNames'] = {obj.name: name for obj, name in object_names.items()}
+    manifest['warnings'].extend(name_warnings)
     if direct:
         roots = [bone for bone in rig.data.bones if bone.parent is None]
         manifest['rootBone'] = roots[0].name if len(roots) == 1 else ''
@@ -508,14 +524,14 @@ def export_package_steps(context, settings, cancel=None, direct=False, confirm_r
                     export_name=record.export_name, start=record.start, end=record.end, original=record) for record in checked]
                 relative = settings.combined_name + '.fbx'
                 path = staging / relative
-                yield from combined.export_steps(context, settings, path, records, included, prepare_record, cancel)
+                yield from combined.export_steps(context, settings, path, records, included, prepare_record, cancel, object_names)
                 file_hash = core.digest(path)
                 for record in records:
                     old_records[record.clip_id] = dict(id=record.clip_id, name=record.export_name, state='present', enabled=True,
                         exported=True, file=relative, sha256=file_hash, takeName=combined.take_name(record.clip_id),
                         startFrame=record.start, endFrame=record.end, fps=fps, duration=(record.end-record.start)/fps,
                         sourceBinding=dict(track=record.original.track_name, strip=record.original.source_name, action=record.original.action.name),
-                        objectPaths=[_path(obj) for obj in included])
+                        objectPaths=[_path(obj, object_names) for obj in included])
                 staged[relative] = path
             for index, record in enumerate([] if is_combined else checked):
                 if cancel and cancel(index):
@@ -523,14 +539,16 @@ def export_package_steps(context, settings, cancel=None, direct=False, confirm_r
                 prepare_record(record)
                 relative = record.export_name + '.fbx' if direct else 'clips/' + record.clip_id + '.fbx'
                 path = staging / (record.export_name + '.fbx' if direct else record.clip_id + '.fbx')
-                bpy.ops.export_scene.fbx(filepath=str(path), check_existing=False, use_selection=True,
-                    use_visible=False, use_active_collection=False, object_types={'ARMATURE', 'MESH', 'EMPTY'},
-                    bake_anim=True, bake_anim_use_all_actions=False, bake_anim_use_nla_strips=False,
-                    bake_anim_use_all_bones=True, bake_anim_force_startend_keying=True,
-                    bake_anim_step=1.0, bake_anim_simplify_factor=0.0,
-                    global_scale=1.0, apply_unit_scale=True, apply_scale_options=settings.scale_mode,
-                    use_space_transform=True, bake_space_transform=False, add_leaf_bones=settings.leaf_bones,
-                    use_armature_deform_only=False, axis_forward='-Z', axis_up='Y', path_mode='AUTO', embed_textures=False)
+                with names.applied(object_names):
+                    bpy.ops.export_scene.fbx(filepath=str(path), check_existing=False, use_selection=True,
+                        use_visible=False, use_active_collection=False, object_types={'ARMATURE', 'MESH', 'EMPTY'},
+                        bake_anim=True, bake_anim_use_all_actions=False, bake_anim_use_nla_strips=False,
+                        bake_anim_use_all_bones=True, bake_anim_force_startend_keying=True,
+                        bake_anim_step=1.0, bake_anim_simplify_factor=0.0,
+                        global_scale=1.0, apply_unit_scale=True, apply_scale_options=settings.scale_mode,
+                        use_space_transform=True, bake_space_transform=False, add_leaf_bones=settings.leaf_bones,
+                        use_armature_deform_only=False, axis_forward='-Z', axis_up='Y', path_mode='AUTO', embed_textures=False)
+                names.verify(path, object_names)
                 reduced = False
                 if direct and settings.lightweight:
                     reduction = lightweight.reduce_file(path)
@@ -544,7 +562,7 @@ def export_package_steps(context, settings, cancel=None, direct=False, confirm_r
                     exported=True, file=relative, sha256=core.digest(path), takeName=take, startFrame=record.start,
                     endFrame=record.end, fps=fps, duration=(record.end - record.start) / fps,
                     sourceBinding=dict(track=record.track_name, strip=record.source_name, action=record.action.name),
-                    objectPaths=[_path(o) for o in included])
+                    objectPaths=[_path(o, object_names) for o in included])
                 if direct:
                     old_records[clip_id]['geometry'] = 'lightweight' if reduced else 'full'
                 staged[relative] = path
@@ -936,6 +954,83 @@ class CAE_OT_relink(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class CAE_OT_choose_rig(bpy.types.Operator):
+    bl_idname = 'cae.choose_rig'
+    bl_label = 'Choose Character'
+    bl_description = 'Show and export this character'
+    bl_options = {'REGISTER', 'UNDO'}
+    rig_uid: StringProperty()
+    def execute(self, context):
+        if _busy:
+            return {'CANCELLED'}
+        rig = next((obj for obj in _scene_rigs(context.scene) if str(obj.session_uid) == self.rig_uid), None)
+        if rig is None:
+            self.report({'ERROR'}, 'This rig is no longer in the scene.')
+            return {'CANCELLED'}
+        context.scene.character_animation_export.rig = rig
+        refresh(settings_for(context.scene))
+        return {'FINISHED'}
+
+
+class CAE_MT_rigs(bpy.types.Menu):
+    bl_idname = 'CAE_MT_rigs'
+    bl_label = 'Choose Character'
+    def draw(self, context):
+        for rig in _scene_rigs(context.scene):
+            self.layout.operator('cae.choose_rig', text=names.display_name(rig), icon='ARMATURE_DATA',
+                                 translate=False).rig_uid = str(rig.session_uid)
+
+
+def _draw_rig(layout, context):
+    selector = context.scene.character_animation_export
+    if len(_scene_rigs(context.scene)) > 1:
+        layout.menu('CAE_MT_rigs', text=names.display_name(selector.rig) if selector.rig else 'Choose Character',
+                    icon='ARMATURE_DATA', translate=False)
+    else:
+        layout.prop(selector, 'rig')
+
+
+def _name_preview(settings):
+    """(text, icon) for the rig's exported name, or None when it is simply the Blender name."""
+    rig = settings.rig
+    if not rig or (names.base_name(rig.name) == rig.name and not rig.library and not rig.override_library):
+        return None
+    folder = Path(bpy.path.abspath(settings.output_folder)) if settings.output_folder else None
+    path = folder / core.metadata_file(settings.profile_id) if folder and core.valid_id(settings.profile_id) else None
+    try:
+        stamp = path.stat().st_mtime_ns if path and path.exists() else 0
+        key = (rig.name, str(path), stamp, settings.export_collection.session_uid if settings.export_collection else 0)
+        cached = _name_preview_cache.get(rig.session_uid)
+        # Panels redraw continuously during playback; the object scan needs no such rate.
+        if cached and cached[0] == key and time.monotonic() - cached[1] < 1:
+            return cached[2]
+        previous = json.loads(path.read_text(encoding='utf-8')) if stamp else {}
+        mapping, warnings = names.plan(_objects(bpy.context.scene, settings), rig, bpy.data.objects, previous)
+    except (OSError, ValueError):
+        return None
+    name = names.exported(rig, mapping)
+    if warnings:
+        result = (warnings[0], 'ERROR')
+    elif name != rig.name:
+        result = (f'Exports as: {name}', 'CHECKMARK')
+    elif names.base_name(name) != name:
+        result = (f'Exports as: {name} (the name in its model file)', 'INFO')
+    else:
+        result = None
+    _name_preview_cache[rig.session_uid] = (key, time.monotonic(), result)
+    return result
+
+
+def _draw_name_preview(layout, settings):
+    preview = _name_preview(settings)
+    if not preview:
+        return
+    column = layout.column(align=True)
+    column.scale_y = 0.8
+    for index, line in enumerate(textwrap.wrap(preview[0], 42)):
+        column.label(text=line, icon=preview[1] if index == 0 else 'BLANK1', translate=False)
+
+
 class CAE_UL_clips(bpy.types.UIList):
     def filter_items(self, _context, data, propname):
         tracks = data.rig.animation_data.nla_tracks if data.rig and data.rig.animation_data else []
@@ -968,9 +1063,13 @@ class CAE_PT_export(bpy.types.Panel):
         layout.enabled = not _busy
         settings = settings_for(context.scene, create=False)
         if settings is None:
-            layout.prop(context.scene.character_animation_export, 'rig')
+            _draw_rig(layout, context)
             layout.operator('cae.refresh', text='Find Rig')
             return
+        several = len(_scene_rigs(context.scene)) > 1
+        if several:
+            _draw_rig(layout, context)
+        _draw_name_preview(layout, settings)
         layout.prop(settings, 'output_folder')
         if settings.delivery == 'DIRECT':
             layout.prop(settings, 'export_layout', expand=True)
@@ -1003,7 +1102,8 @@ class CAE_PT_export(bpy.types.Panel):
         row.operator('cae.open_folder', text='', icon='FILE_FOLDER')
         if settings.show_setup:
             box = layout.box()
-            box.prop(context.scene.character_animation_export, 'rig')
+            if not several:
+                _draw_rig(box, context)
             box.prop(settings, 'export_collection')
             box.prop(settings, 'source_mode')
             if settings.source_mode == 'NLA':
@@ -1043,7 +1143,7 @@ def _timer():
     return 1.0
 
 
-_classes = (CAEClip, CAESettings, CAESceneSettings, CAE_OT_refresh, CAE_OT_export, CAE_OT_clip, CAE_OT_source_identity, CAE_OT_open_folder, CAE_OT_relink, CAE_UL_clips, CAE_PT_export)
+_classes = (CAEClip, CAESettings, CAESceneSettings, CAE_OT_refresh, CAE_OT_export, CAE_OT_clip, CAE_OT_source_identity, CAE_OT_open_folder, CAE_OT_relink, CAE_OT_choose_rig, CAE_MT_rigs, CAE_UL_clips, CAE_PT_export)
 
 
 def register():
@@ -1061,4 +1161,5 @@ def unregister():
     for cls in reversed(_classes):
         bpy.utils.unregister_class(cls)
     _signatures.clear()
+    _name_preview_cache.clear()
     _track_choices.clear()
