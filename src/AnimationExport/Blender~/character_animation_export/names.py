@@ -47,6 +47,7 @@ def plan(included, rig, all_objects, previous):
     published = set()
     if previous.get('characterName') == rig.name:
         published = {path.rsplit('/', 1)[-1] for row in previous.get('clips', []) for path in row.get('objectPaths', [])}
+    model = rig.override_library.reference.library if rig.override_library and rig.override_library.reference else None
     wanted = {}
     for obj in included:
         reference = obj.override_library.reference if obj.override_library else None
@@ -60,8 +61,9 @@ def plan(included, rig, all_objects, previous):
             target = base
         else:
             continue
-        # Unity already binds to this prop or mesh name.
-        if obj != rig and obj.name in published and earlier.get(obj.name) != target:
+        # Unity already binds to this prop or mesh name, unless the character's model file names it.
+        from_model = bool(reference and model and reference.library == model)
+        if obj != rig and not from_model and obj.name in published and earlier.get(obj.name) != target:
             continue
         if target != obj.name:
             wanted[obj] = target

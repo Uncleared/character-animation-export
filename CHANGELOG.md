@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.4 — Model names win after earlier exports
+
+- Meshes that come from the character's own model file now export under the model's names, even when an earlier export published them as Face.001 or Body.001. Unity's character prefab uses the model's names, so face and body blendshape animation binds again.
+- Props from other files keep a numbered name that an earlier export published, as before.
+- Characters exported with 0.4.3 from a scene with several characters: re-export them once.
+- Blender add-on only: the Unity importer, event editor and unaffected FBXs are unchanged.
+
 ## 0.4.3 — Several characters in one scene
 
 - Characters that Blender renamed (Armature.001, Body.001) export under their own names, so Unity paths match. Blender object names are never changed.

@@ -199,6 +199,10 @@ check('rename' not in manifest['warnings'][0], 'an ambiguous name does not advis
 check('Armature.001' in read(next(root.glob('*.fbx')))[0] and manifest['warnings'], 'an ambiguous rig name is kept and reported')
 
 fresh()
+link(bpy.data.objects.new('Can', None))
+props = OUT/'Props.blend'
+bpy.ops.wm.save_as_mainfile(filepath=str(props))
+fresh()
 authored = character(1, props=('Finger', 'Finger'))
 rig_two = link(bpy.data.objects.new('Armature.001', authored['rig'].data)); rig_two.animation_data_create()
 library = OUT/'Library.blend'
@@ -228,5 +232,16 @@ for model, expected in (('Armature', 'Armature'), ('Armature.001', 'Armature.001
     linked = [o for o in bpy.data.objects if o.library]
     mapping, _warnings = names.plan(linked, linked[0], bpy.data.objects, {})
     check(all(names.exported(o, mapping) == o.name and o in mapping for o in linked), 'linked objects export their model names')
+    link(bpy.data.objects.new('Can', None))
+    with bpy.data.libraries.load(str(props), link=True) as (source, target):
+        target.objects = ['Can']
+    can = link(target.objects[0].override_create(remap_local_usages=False))
+    everything = included + [can]
+    published = dict(characterName=rig.name, clips=[dict(objectPaths=[f'{rig.name}/{o.name}' for o in everything])])
+    mapping, _warnings = names.plan(everything, rig, bpy.data.objects, published)
+    check(model != 'Armature' or all(o.name != o.override_library.reference.name for o in included), 'the scene gave the overrides suffixes')
+    check(all(names.exported(o, mapping) == o.override_library.reference.name for o in included),
+          'model-file names win over published suffixes')
+    check(can.name == 'Can.001' and names.exported(can, mapping) == 'Can.001', 'a published prop from another library keeps its name')
 
 print('OBJECT_NAMES_TEST_REPORT', json.dumps(dict(blender=bpy.app.version_string, passed=len(checks), output=str(OUT))))
